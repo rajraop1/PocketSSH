@@ -82,8 +82,8 @@ abstract class CopyVersionedApks extends DefaultTask {
 
 }
 
-def pocketSshVersionCode = 11
-def pocketSshVersionName = "0.2.9"
+def pocketSshVersionCode = 12
+def pocketSshVersionName = "0.2.10"
 
 android {
     namespace = "com.pocketssh.app"

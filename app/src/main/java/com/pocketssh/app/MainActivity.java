@@ -19,6 +19,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.provider.Settings;
 import android.text.Editable;
 import android.text.InputType;
@@ -56,7 +57,6 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions;
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning;
 import com.google.mlkit.vision.barcode.common.Barcode;
 
-import java.io.File;
 import java.lang.ref.WeakReference;
 import java.security.GeneralSecurityException;
 import java.util.Arrays;
@@ -118,7 +118,7 @@ public final class MainActivity extends Activity
     private enum AllFilesAccessFollowUp {
         NONE,
         RETURN_ONLY,
-        OPEN_FOLDER_PICKER
+        OPEN_FOLDER_CHOOSER
     }
 
     private static final class QrScanResult {
@@ -414,7 +414,7 @@ public final class MainActivity extends Activity
         openFolderAfterPermission = false;
         if (shouldOpenPicker) {
             if (isConfigurationEditable()) {
-                launchFolderPicker();
+                showFolderChoiceDialog();
             } else {
                 showStoppedRequiredDialog();
             }
@@ -662,7 +662,6 @@ public final class MainActivity extends Activity
     }
 
     private View createHomeFolderCard() {
-        Uri selected = FolderAccessManager.getSelectedTreeUri(this);
         FolderAccessManager.AccessResult access = FolderAccessManager.inspectRawPathAccess(this);
         LinearLayout card = createCard();
         LinearLayout heading = new LinearLayout(this);
@@ -671,7 +670,8 @@ public final class MainActivity extends Activity
         LinearLayout text = new LinearLayout(this);
         text.setOrientation(LinearLayout.VERTICAL);
         text.addView(createSectionTitle("Folder"));
-        text.addView(createBodyText(folderDisplayName(selected, access)), topMargin(dp(6)));
+        text.addView(createBodyText(FolderAccessManager.getSelectedFolderLabel(this)),
+                topMargin(dp(6)));
         text.addView(createCaption(access.isReady() ? "Read and write" : "Needs setup"),
                 topMargin(dp(3)));
         heading.addView(text, new LinearLayout.LayoutParams(
@@ -1708,7 +1708,7 @@ public final class MainActivity extends Activity
             requestStoragePermissions(true);
             return;
         }
-        launchFolderPicker();
+        showFolderChoiceDialog();
     }
 
     private void requestAllFilesAccess(boolean openPickerWhenGranted) {
@@ -1717,7 +1717,7 @@ public final class MainActivity extends Activity
             return;
         }
         AllFilesAccessFollowUp followUp = openPickerWhenGranted
-                ? AllFilesAccessFollowUp.OPEN_FOLDER_PICKER
+                ? AllFilesAccessFollowUp.OPEN_FOLDER_CHOOSER
                 : AllFilesAccessFollowUp.RETURN_ONLY;
         if (!FolderAccessManager.needsAllFilesAccess()) {
             completeGrantedAllFilesAccess(followUp);
@@ -1783,9 +1783,9 @@ public final class MainActivity extends Activity
     }
 
     private void completeGrantedAllFilesAccess(AllFilesAccessFollowUp followUp) {
-        if (followUp == AllFilesAccessFollowUp.OPEN_FOLDER_PICKER) {
+        if (followUp == AllFilesAccessFollowUp.OPEN_FOLDER_CHOOSER) {
             if (isConfigurationEditable()) {
-                launchFolderPicker();
+                showFolderChoiceDialog();
             } else {
                 showStoppedRequiredDialog();
             }
@@ -1793,6 +1793,65 @@ public final class MainActivity extends Activity
         }
         toast("All files access allowed");
         renderSelectedTab();
+    }
+
+    private void showFolderChoiceDialog() {
+        if (!isConfigurationEditable()) {
+            showStoppedRequiredDialog();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Choose shared folder")
+                .setItems(
+                        new String[] {
+                                "Internal storage",
+                                "Download",
+                                "Choose another folder"
+                        },
+                        (dialog, which) -> {
+                            if (which == 0) {
+                                confirmDirectFolder(
+                                        "Share all internal storage?",
+                                        "",
+                                        "Every SSH account will be able to read and change all "
+                                                + "shared files Android allows Pocket SSH to "
+                                                + "access. Android still enforces its protected "
+                                                + "system and app-data locations.");
+                            } else if (which == 1) {
+                                confirmDirectFolder(
+                                        "Share Download?",
+                                        Environment.DIRECTORY_DOWNLOADS,
+                                        "Every SSH account will be able to read and change files "
+                                                + "in Download.");
+                            } else {
+                                launchFolderPicker();
+                            }
+                        })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void confirmDirectFolder(String title, String relativePath, String warning) {
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(warning
+                        + "\n\nNew SSH and SFTP logins use this folder as /. Existing "
+                        + "sessions keep their current folder.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Share folder", (dialog, which) -> {
+                    if (!isConfigurationEditable()) {
+                        showStoppedRequiredDialog();
+                        return;
+                    }
+                    try {
+                        FolderAccessManager.persistPrimaryRelativePath(this, relativePath);
+                        toast("Shared folder saved");
+                    } catch (FolderAccessManager.SelectionException exception) {
+                        showMessage("Folder not accepted", exception.getMessage());
+                    }
+                    renderSelectedTab();
+                })
+                .show();
     }
 
     private void launchFolderPicker() {
@@ -1935,7 +1994,7 @@ public final class MainActivity extends Activity
         }
         page.addView(connectionCard, cardMargins());
 
-        Uri selected = FolderAccessManager.getSelectedTreeUri(this);
+        boolean selected = FolderAccessManager.hasSelectedFolder(this);
         FolderAccessManager.AccessResult access = FolderAccessManager.inspectRawPathAccess(this);
         LinearLayout storageCard = createCard();
         storageCard.addView(createSectionTitle("Storage"));
@@ -1945,10 +2004,11 @@ public final class MainActivity extends Activity
         LinearLayout folderText = new LinearLayout(this);
         folderText.setOrientation(LinearLayout.VERTICAL);
         folderText.addView(createBodyText("Shared folder"));
-        folderText.addView(createCaption(folderDisplayName(selected, access)), topMargin(dp(2)));
+        folderText.addView(createCaption(FolderAccessManager.getSelectedFolderLabel(this)),
+                topMargin(dp(2)));
         folderRow.addView(folderText, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        Button changeFolder = createSecondaryButton(selected == null ? "Choose" : "Change");
+        Button changeFolder = createSecondaryButton(selected ? "Change" : "Choose");
         changeFolder.setEnabled(folderEditable);
         changeFolder.setOnClickListener(view -> chooseFolder());
         folderRow.addView(changeFolder);
@@ -1967,7 +2027,7 @@ public final class MainActivity extends Activity
             grant.setOnClickListener(view -> requestStoragePermissions(false));
             storageCard.addView(grant, topMargin(dp(10)));
         }
-        if (selected != null) {
+        if (selected) {
             Button removeFolder = createSecondaryButton("Remove folder");
             removeFolder.setTextColor(color(R.color.danger));
             removeFolder.setEnabled(folderEditable);
@@ -2322,44 +2382,6 @@ public final class MainActivity extends Activity
             }
         }
         return "<user>";
-    }
-
-    private String selectedFolderPath(
-            Uri selected, FolderAccessManager.AccessResult access) {
-        File root = access.getRootDirectory();
-        if (root != null) {
-            return root.getAbsolutePath();
-        }
-        if (selected == null) {
-            return "No folder selected";
-        }
-        try {
-            return FolderAccessManager.resolvePrimaryTreePath(selected).getAbsolutePath();
-        } catch (FolderAccessManager.SelectionException exception) {
-            return "Saved folder is unavailable";
-        }
-    }
-
-    private String folderDisplayName(
-            Uri selected, FolderAccessManager.AccessResult access) {
-        File root = access.getRootDirectory();
-        if (root != null && root.getName() != null && !root.getName().isEmpty()) {
-            return root.getName();
-        }
-        if (selected == null) {
-            return "No folder selected";
-        }
-        String path = selected.getLastPathSegment();
-        if (path == null || path.isEmpty()) {
-            return "Selected folder";
-        }
-        int separator = path.lastIndexOf(':');
-        String name = separator >= 0 ? path.substring(separator + 1) : path;
-        if (name.isEmpty()) {
-            return "Primary storage";
-        }
-        int slash = name.lastIndexOf('/');
-        return slash >= 0 ? name.substring(slash + 1) : name;
     }
 
     private boolean isConfigurationEditable() {

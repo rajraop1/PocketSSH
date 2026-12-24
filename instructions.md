@@ -107,7 +107,9 @@ The Android implementation currently provides:
 - Password and per-user public-key authentication.
 - Ed25519, ECDSA, and RSA public-key import; RSA must be at least 2048 bits.
 - Paste and QR enrollment with a fingerprint confirmation/review flow.
-- A selected shared folder used as the SSH/SFTP root.
+- A selected shared folder used as the SSH/SFTP root. Android 11+ can directly select
+  **Internal storage** or **Download** after All files access, while **Choose another
+  folder** retains the system picker for ordinary primary-storage subfolders.
 - A foreground Android service with CPU, dim-screen, and Wi-Fi locks.
 - SSH shell/exec, SFTP, and optional forwarding.
 - Port and forwarding edits saved while running and applied at the next start.

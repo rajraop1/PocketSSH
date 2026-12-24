@@ -20,12 +20,13 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Owns the persisted Storage Access Framework tree selection used by PocketSSH.
+ * Owns PocketSSH's persisted primary-shared-storage folder selection.
  *
  * <p>Android 8 through 10 use legacy external-storage access. Android 11 and
  * newer require the user-controlled All files access special permission because
- * SAF tree grants do not provide native POSIX paths. The SAF grant is still
- * retained and checked to define the one folder exposed through SSH and SFTP.
+ * SAF tree grants do not provide native POSIX paths. Ordinary subfolders retain
+ * a SAF grant, while explicit Internal storage and Download choices use direct
+ * canonical paths after All files access is granted.
  * Every operation remains confined to the canonical directory returned by
  * {@link AccessResult#getRootDirectory()}.</p>
  */
@@ -35,6 +36,10 @@ public final class FolderAccessManager {
     private static final String PRIMARY_VOLUME_ID = "primary";
     private static final String PREFERENCES_NAME = "pocketssh_folder_access";
     private static final String KEY_TREE_URI = "selected_tree_uri";
+    private static final String KEY_SELECTION_MODE = "selected_folder_mode";
+    private static final String KEY_PRIMARY_RELATIVE_PATH = "selected_primary_relative_path";
+    private static final String MODE_TREE = "tree";
+    private static final String MODE_DIRECT_PRIMARY = "direct_primary";
     private static final Object SELECTION_LOCK = new Object();
     private static final Map<Uri, Integer> ACTIVE_TREE_LEASES = new HashMap<>();
 
@@ -104,9 +109,10 @@ public final class FolderAccessManager {
                 throw new SelectionException(candidateAccess.getMessage());
             }
 
-            Uri previousTreeUri = getSelectedTreeUriLocked(appContext);
             boolean saved = preferences(appContext).edit()
+                    .putString(KEY_SELECTION_MODE, MODE_TREE)
                     .putString(KEY_TREE_URI, treeUri.toString())
+                    .remove(KEY_PRIMARY_RELATIVE_PATH)
                     .commit();
             if (!saved) {
                 releaseUnusedPersistedPermissionsLocked(appContext);
@@ -118,27 +124,121 @@ public final class FolderAccessManager {
         return treeUri;
     }
 
-    /** Returns the last accepted tree URI, even if Android has since revoked its grant. */
+    /**
+     * Persists a direct primary-storage selection after canonical and write-access checks.
+     * An empty relative path selects the primary shared-storage root.
+     */
+    public static File persistPrimaryRelativePath(Context context, String relativePath)
+            throws SelectionException {
+        Context appContext = context.getApplicationContext();
+        File candidate = resolvePrimaryRelativePath(relativePath);
+        final String canonicalRelativePath;
+        try {
+            canonicalRelativePath = PrimaryStoragePathPolicy.canonicalRelative(
+                    Environment.getExternalStorageDirectory(), relativePath);
+        } catch (PrimaryStoragePathPolicy.InvalidPathException exception) {
+            throw new SelectionException(exception.getMessage(), exception);
+        }
+        synchronized (SELECTION_LOCK) {
+            AccessResult candidateAccess = checkResolvedPathAccess(
+                    appContext, null, candidate, false, true);
+            if (!candidateAccess.isReady()) {
+                throw new SelectionException(candidateAccess.getMessage());
+            }
+            boolean saved = preferences(appContext).edit()
+                    .putString(KEY_SELECTION_MODE, MODE_DIRECT_PRIMARY)
+                    .putString(KEY_PRIMARY_RELATIVE_PATH, canonicalRelativePath)
+                    .remove(KEY_TREE_URI)
+                    .commit();
+            if (!saved) {
+                throw new SelectionException("PocketSSH could not save the selected folder.");
+            }
+            releaseUnusedPersistedPermissionsLocked(appContext);
+        }
+        return candidate;
+    }
+
+    /** Returns the current SAF tree URI, or null for direct/no/corrupt selections. */
     public static Uri getSelectedTreeUri(Context context) {
         synchronized (SELECTION_LOCK) {
-            return getSelectedTreeUriLocked(context.getApplicationContext());
+            try {
+                StoredSelection selection = getSelectedFolderLocked(
+                        context.getApplicationContext());
+                return selection != null && selection.mode == SelectionMode.TREE
+                        ? selection.treeUri
+                        : null;
+            } catch (SelectionException exception) {
+                return null;
+            }
         }
     }
 
     private static Uri getSelectedTreeUriLocked(Context context) {
-        String uriValue = preferences(context.getApplicationContext())
-                .getString(KEY_TREE_URI, null);
-        if (uriValue == null || uriValue.isEmpty()) {
+        try {
+            StoredSelection selection = getSelectedFolderLocked(context);
+            if (selection == null || selection.mode != SelectionMode.TREE) {
+                return null;
+            }
+            return selection.treeUri;
+        } catch (SelectionException exception) {
             return null;
         }
-        return Uri.parse(uriValue);
     }
 
-    /** Releases the saved grant, when present, and forgets the folder selection. */
+    /** Returns true for either a direct-path or SAF-tree selection, including a damaged one. */
+    public static boolean hasSelectedFolder(Context context) {
+        synchronized (SELECTION_LOCK) {
+            SharedPreferences selected = preferences(context.getApplicationContext());
+            return selected.contains(KEY_SELECTION_MODE)
+                    || selected.contains(KEY_TREE_URI)
+                    || selected.contains(KEY_PRIMARY_RELATIVE_PATH);
+        }
+    }
+
+    /** A short persisted-selection label that remains useful while a permission is missing. */
+    public static String getSelectedFolderLabel(Context context) {
+        synchronized (SELECTION_LOCK) {
+            try {
+                StoredSelection selection = getSelectedFolderLocked(
+                        context.getApplicationContext());
+                if (selection == null) {
+                    return "No folder selected";
+                }
+                if (selection.mode == SelectionMode.DIRECT_PRIMARY) {
+                    if (selection.relativePath.isEmpty()) {
+                        return "Internal storage";
+                    }
+                    if (Environment.DIRECTORY_DOWNLOADS.equals(selection.relativePath)) {
+                        return "Download";
+                    }
+                    int slash = selection.relativePath.lastIndexOf('/');
+                    return slash < 0
+                            ? selection.relativePath
+                            : selection.relativePath.substring(slash + 1);
+                }
+                String documentId = DocumentsContract.getTreeDocumentId(selection.treeUri);
+                int separator = documentId.indexOf(':');
+                String relative = separator < 0 ? "" : documentId.substring(separator + 1);
+                if (relative.isEmpty()) {
+                    return "Internal storage";
+                }
+                int slash = relative.lastIndexOf('/');
+                return slash < 0 ? relative : relative.substring(slash + 1);
+            } catch (IllegalArgumentException | SelectionException exception) {
+                return "Saved folder unavailable";
+            }
+        }
+    }
+
+    /** Releases the saved grant, when present, and forgets either selection type. */
     public static boolean clearSelectedTree(Context context) {
         Context appContext = context.getApplicationContext();
         synchronized (SELECTION_LOCK) {
-            boolean cleared = preferences(appContext).edit().remove(KEY_TREE_URI).commit();
+            boolean cleared = preferences(appContext).edit()
+                    .remove(KEY_SELECTION_MODE)
+                    .remove(KEY_TREE_URI)
+                    .remove(KEY_PRIMARY_RELATIVE_PATH)
+                    .commit();
             if (cleared) {
                 releaseUnusedPersistedPermissionsLocked(appContext);
             }
@@ -155,17 +255,20 @@ public final class FolderAccessManager {
     public static FolderLease acquireSelectedFolder(Context context) throws SelectionException {
         Context appContext = context.getApplicationContext();
         synchronized (SELECTION_LOCK) {
-            Uri treeUri = getSelectedTreeUriLocked(appContext);
-            if (treeUri == null) {
+            StoredSelection selection = getSelectedFolderLocked(appContext);
+            if (selection == null) {
                 throw new SelectionException(
                         "Choose a shared folder before opening a new SSH session.");
             }
-            AccessResult access = checkRawPathAccess(appContext, treeUri, false);
+            AccessResult access = checkSelectedFolderAccess(appContext, selection, false);
             if (!access.isReady() || access.getRootDirectory() == null) {
                 throw new SelectionException(access.getMessage());
             }
-            ACTIVE_TREE_LEASES.put(
-                    treeUri, ACTIVE_TREE_LEASES.getOrDefault(treeUri, 0) + 1);
+            Uri treeUri = selection.mode == SelectionMode.TREE ? selection.treeUri : null;
+            if (treeUri != null) {
+                ACTIVE_TREE_LEASES.put(
+                        treeUri, ACTIVE_TREE_LEASES.getOrDefault(treeUri, 0) + 1);
+            }
             return new FolderLease(appContext, treeUri, access.getRootDirectory());
         }
     }
@@ -179,28 +282,34 @@ public final class FolderAccessManager {
 
     /** Checks the saved folder and performs an actual create/write/fsync/delete probe. */
     public static AccessResult checkRawPathAccess(Context context) {
-        Uri treeUri = getSelectedTreeUri(context);
-        if (treeUri == null) {
-            return AccessResult.failure(
-                    AccessStatus.NO_SELECTION,
-                    "Choose a shared folder before starting the SSH server.",
-                    null,
-                    null);
+        Context appContext = context.getApplicationContext();
+        synchronized (SELECTION_LOCK) {
+            try {
+                StoredSelection selection = getSelectedFolderLocked(appContext);
+                if (selection == null) {
+                    return noSelection();
+                }
+                return checkSelectedFolderAccess(appContext, selection, true);
+            } catch (SelectionException exception) {
+                return invalidSelection(exception.getMessage());
+            }
         }
-        return checkRawPathAccess(context, treeUri, true);
     }
 
     /** Performs the same permission/path checks without creating a visible probe file. */
     public static AccessResult inspectRawPathAccess(Context context) {
-        Uri treeUri = getSelectedTreeUri(context);
-        if (treeUri == null) {
-            return AccessResult.failure(
-                    AccessStatus.NO_SELECTION,
-                    "Choose a shared folder before starting the SSH server.",
-                    null,
-                    null);
+        Context appContext = context.getApplicationContext();
+        synchronized (SELECTION_LOCK) {
+            try {
+                StoredSelection selection = getSelectedFolderLocked(appContext);
+                if (selection == null) {
+                    return noSelection();
+                }
+                return checkSelectedFolderAccess(appContext, selection, false);
+            } catch (SelectionException exception) {
+                return invalidSelection(exception.getMessage());
+            }
         }
-        return checkRawPathAccess(context, treeUri, false);
     }
 
     /** Returns whether Android 11+ still needs its special All files access grant. */
@@ -224,6 +333,41 @@ public final class FolderAccessManager {
 
     private static AccessResult checkRawPathAccess(
             Context context, Uri treeUri, boolean performWriteProbe) {
+        final File rootDirectory;
+        try {
+            rootDirectory = resolvePrimaryTreePath(treeUri);
+        } catch (SelectionException exception) {
+            return AccessResult.failure(
+                    AccessStatus.INVALID_SELECTION,
+                    exception.getMessage(),
+                    treeUri,
+                    null);
+        }
+        return checkResolvedPathAccess(
+                context.getApplicationContext(), treeUri, rootDirectory, true, performWriteProbe);
+    }
+
+    private static AccessResult checkSelectedFolderAccess(
+            Context context, StoredSelection selection, boolean performWriteProbe) {
+        if (selection.mode == SelectionMode.TREE) {
+            return checkRawPathAccess(context, selection.treeUri, performWriteProbe);
+        }
+        final File rootDirectory;
+        try {
+            rootDirectory = resolvePrimaryRelativePath(selection.relativePath);
+        } catch (SelectionException exception) {
+            return invalidSelection(exception.getMessage());
+        }
+        return checkResolvedPathAccess(
+                context.getApplicationContext(), null, rootDirectory, false, performWriteProbe);
+    }
+
+    private static AccessResult checkResolvedPathAccess(
+            Context context,
+            Uri treeUri,
+            File rootDirectory,
+            boolean requirePersistedTreeGrant,
+            boolean performWriteProbe) {
         Context appContext = context.getApplicationContext();
         if (needsAllFilesAccess()) {
             return AccessResult.failure(
@@ -234,7 +378,8 @@ public final class FolderAccessManager {
                     null);
         }
 
-        if (!hasPersistedReadWritePermission(appContext, treeUri)) {
+        if (requirePersistedTreeGrant
+                && !hasPersistedReadWritePermission(appContext, treeUri)) {
             return AccessResult.failure(
                     AccessStatus.PERSISTED_GRANT_MISSING,
                     "Android no longer grants read and write access to this folder.",
@@ -250,17 +395,6 @@ public final class FolderAccessManager {
             return AccessResult.failure(
                     AccessStatus.RUNTIME_PERMISSION_MISSING,
                     "Allow both Files and media permissions before starting the server.",
-                    treeUri,
-                    null);
-        }
-
-        final File rootDirectory;
-        try {
-            rootDirectory = resolvePrimaryTreePath(treeUri);
-        } catch (SelectionException exception) {
-            return AccessResult.failure(
-                    AccessStatus.INVALID_TREE,
-                    exception.getMessage(),
                     treeUri,
                     null);
         }
@@ -319,6 +453,22 @@ public final class FolderAccessManager {
         return AccessResult.ready(treeUri, rootDirectory);
     }
 
+    private static AccessResult noSelection() {
+        return AccessResult.failure(
+                AccessStatus.NO_SELECTION,
+                "Choose a shared folder before starting the SSH server.",
+                null,
+                null);
+    }
+
+    private static AccessResult invalidSelection(String message) {
+        return AccessResult.failure(
+                AccessStatus.INVALID_SELECTION,
+                message == null ? "The saved folder selection is invalid." : message,
+                null,
+                null);
+    }
+
     /**
      * Converts an External Storage Documents primary tree URI into a canonical path.
      * This method validates URI structure and path containment only; it does not claim
@@ -351,23 +501,16 @@ public final class FolderAccessManager {
             throw new SelectionException(
                     "Only folders on this device's primary shared storage are supported.");
         }
-        validateRelativePath(relativePath);
+        return resolvePrimaryRelativePath(relativePath);
+    }
 
+    /** Resolves one strict relative path below the real primary shared-storage root. */
+    static File resolvePrimaryRelativePath(String relativePath) throws SelectionException {
         try {
-            File primaryRoot = Environment.getExternalStorageDirectory().getCanonicalFile();
-            File candidate = relativePath.isEmpty()
-                    ? primaryRoot
-                    : new File(primaryRoot, relativePath).getCanonicalFile();
-            String primaryPrefix = primaryRoot.getPath() + File.separator;
-            if (!candidate.equals(primaryRoot)
-                    && !candidate.getPath().startsWith(primaryPrefix)) {
-                throw new SelectionException(
-                        "The selected folder resolves outside primary shared storage.");
-            }
-            return candidate;
-        } catch (IOException exception) {
-            throw new SelectionException(
-                    "PocketSSH could not resolve the selected folder path.", exception);
+            return PrimaryStoragePathPolicy.resolve(
+                    Environment.getExternalStorageDirectory(), relativePath);
+        } catch (PrimaryStoragePathPolicy.InvalidPathException exception) {
+            throw new SelectionException(exception.getMessage(), exception);
         }
     }
 
@@ -388,24 +531,6 @@ public final class FolderAccessManager {
             }
         }
         return false;
-    }
-
-    private static void validateRelativePath(String relativePath) throws SelectionException {
-        if (relativePath.indexOf('\0') >= 0
-                || relativePath.startsWith("/")
-                || relativePath.startsWith("\\")
-                || new File(relativePath).isAbsolute()) {
-            throw new SelectionException("The selected folder contains an invalid absolute path.");
-        }
-
-        String normalizedSeparators = relativePath.replace('\\', '/');
-        String[] segments = normalizedSeparators.split("/", -1);
-        for (String segment : segments) {
-            if ("..".equals(segment)) {
-                throw new SelectionException(
-                        "The selected folder contains a parent-directory traversal.");
-            }
-        }
     }
 
     private static String probeWriteAccess(File rootDirectory) {
@@ -433,11 +558,65 @@ public final class FolderAccessManager {
         return failure;
     }
 
+    private static StoredSelection getSelectedFolderLocked(Context context)
+            throws SelectionException {
+        SharedPreferences stored = preferences(context.getApplicationContext());
+        final String mode;
+        final String uriValue;
+        try {
+            mode = stored.getString(KEY_SELECTION_MODE, null);
+            uriValue = stored.getString(KEY_TREE_URI, null);
+        } catch (ClassCastException exception) {
+            throw new SelectionException("The saved folder selection is damaged.", exception);
+        }
+
+        // Backward compatibility: releases through v0.2.9 stored only a tree URI.
+        if (mode == null) {
+            if (uriValue == null || uriValue.isEmpty()) {
+                if (stored.contains(KEY_PRIMARY_RELATIVE_PATH)) {
+                    throw new SelectionException("The saved folder selection is damaged.");
+                }
+                return null;
+            }
+            return StoredSelection.tree(Uri.parse(uriValue));
+        }
+        if (MODE_TREE.equals(mode)) {
+            if (uriValue == null || uriValue.isEmpty()) {
+                throw new SelectionException("The saved folder selection is missing its URI.");
+            }
+            return StoredSelection.tree(Uri.parse(uriValue));
+        }
+        if (MODE_DIRECT_PRIMARY.equals(mode)) {
+            if (!stored.contains(KEY_PRIMARY_RELATIVE_PATH)) {
+                throw new SelectionException("The saved direct folder path is missing.");
+            }
+            final String relativePath;
+            try {
+                relativePath = stored.getString(KEY_PRIMARY_RELATIVE_PATH, null);
+            } catch (ClassCastException exception) {
+                throw new SelectionException("The saved direct folder path is damaged.", exception);
+            }
+            if (relativePath == null) {
+                throw new SelectionException("The saved direct folder path is missing.");
+            }
+            try {
+                PrimaryStoragePathPolicy.validateRelativePath(relativePath);
+            } catch (PrimaryStoragePathPolicy.InvalidPathException exception) {
+                throw new SelectionException(exception.getMessage(), exception);
+            }
+            return StoredSelection.direct(relativePath);
+        }
+        throw new SelectionException("The saved folder selection type is not supported.");
+    }
+
     private static SharedPreferences preferences(Context context) {
         return context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE);
     }
 
     private static void releaseFolderLease(Context context, Uri treeUri) {
+        if (treeUri == null) {
+            return;
+        }
         synchronized (SELECTION_LOCK) {
             Integer current = ACTIVE_TREE_LEASES.get(treeUri);
             if (current == null || current <= 1) {
@@ -461,6 +640,31 @@ public final class FolderAccessManager {
                 continue;
             }
             releasePersistedPermissionQuietly(context, treeUri);
+        }
+    }
+
+    private enum SelectionMode {
+        TREE,
+        DIRECT_PRIMARY
+    }
+
+    private static final class StoredSelection {
+        private final SelectionMode mode;
+        private final Uri treeUri;
+        private final String relativePath;
+
+        private StoredSelection(SelectionMode mode, Uri treeUri, String relativePath) {
+            this.mode = mode;
+            this.treeUri = treeUri;
+            this.relativePath = relativePath;
+        }
+
+        private static StoredSelection tree(Uri treeUri) {
+            return new StoredSelection(SelectionMode.TREE, treeUri, null);
+        }
+
+        private static StoredSelection direct(String relativePath) {
+            return new StoredSelection(SelectionMode.DIRECT_PRIMARY, null, relativePath);
         }
     }
 
@@ -516,7 +720,7 @@ public final class FolderAccessManager {
         ALL_FILES_ACCESS_MISSING,
         PERSISTED_GRANT_MISSING,
         RUNTIME_PERMISSION_MISSING,
-        INVALID_TREE,
+        INVALID_SELECTION,
         LEGACY_STORAGE_DISABLED,
         STORAGE_NOT_MOUNTED,
         NOT_A_DIRECTORY,

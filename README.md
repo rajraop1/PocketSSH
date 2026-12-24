@@ -34,18 +34,24 @@ again after installation.
 1. Open **Users**. The included `jumbojet` key-only login is ready if you own its matching
    private key. Otherwise delete it, add your own key, set a password, or create another
    user.
-2. Open **Settings → Shared folder** and choose the existing folder you want to share.
+2. Open **Settings → Shared folder**, then choose **Internal storage**, **Download**, or
+   **Choose another folder**.
 3. Leave the port at `2222`, or choose another port from `1024` to `65535`.
 4. Return to **Home** and tap **Start server**.
 
 On Android 11 and newer, Pocket SSH first asks for Android's **All files access** special
 permission. This is required because Toybox, rsync, and the other native commands need a
-real filesystem path. After granting it, return to Pocket SSH and choose a primary-storage
-subfolder. On Android 8 through 10, grant the requested Files/Storage permission and then
-choose the folder.
+real filesystem path. **Internal storage** directly selects the primary shared-storage
+root (normally `/storage/emulated/0`), **Download** directly selects its `Download`
+directory, and **Choose another folder** opens Android's directory picker. On Android 8
+through 10, grant the requested Files/Storage permission first.
 
 SSH and SFTP are rooted at the selected folder, but **All files access gives the app itself
 broader shared-storage access**. Use the app only with trusted SSH accounts.
+Choosing **Internal storage** exposes every shared file Android lets Pocket SSH access to
+every enabled SSH account. Android continues to enforce protected system and app-data
+locations. Pocket SSH will not accept Linux `/`, `Android/data`, or `Android/obb` as the
+selected shared-folder root.
 
 While the server is running, Pocket SSH shows a foreground-service notification and keeps
 the phone and Wi-Fi awake. Stop the server when you are finished.
@@ -154,8 +160,12 @@ changes apply after the next server restart.
   on Home.
 - **Connection times out:** Check that both devices are on the same non-isolated Wi-Fi and
   that no firewall blocks the selected port.
-- **Folder not accepted:** Choose a primary-storage subfolder and grant read/write access.
-  Android may reject the storage root, the Download root, `Android/data`, or `Android/obb`.
+- **Storage root or Download is disabled in Android's picker:** Cancel the picker and use
+  Pocket SSH's direct **Internal storage** or **Download** choice. The standard directory
+  is named `Download`, not `Downloads`.
+- **Folder not accepted:** Choose a folder on primary shared storage and grant read/write
+  access. Linux `/`, `Android/data`, and `Android/obb` cannot be selected as the shared
+  root.
 - **All files access is still off:** Open Android Settings → Special access → All files
   access, enable Pocket SSH, then return and choose the folder again.
 - **Key login fails:** Enroll the public `.pub` key, not the private key, and compare its
@@ -174,6 +184,7 @@ identity. PRoot provides path translation and compatibility; it is not a securit
 
 ## Developer and license information
 
+- [Project changelog](CHANGES.md)
 - [iPhone and engineering handoff](instructions.md)
 - [Native runtime build details](third_party/native-runtime/README.md)
 - [Bundled native license texts](third_party/native-runtime/licenses/)
