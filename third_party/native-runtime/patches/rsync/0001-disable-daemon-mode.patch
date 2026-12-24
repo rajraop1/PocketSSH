@@ -1,0 +1,22 @@
+From: PocketSSH maintainers
+Date: 2026-12-21
+Subject: [PATCH] Disable standalone rsync daemon mode
+
+PocketSSH exposes rsync only as a local command and as the server endpoint of
+an authenticated SSH session.  Reject every option that switches to daemon
+parsing so an SSH account cannot create an unaudited network listener.
+
+--- a/options.c
++++ b/options.c
+@@ -1554,6 +1554,11 @@ int parse_arguments(int *argc_p, const char ***argv_p)
+ 			break;
+ 
+ 		case OPT_DAEMON:
++			strlcpy(err_buf,
++				"rsync daemon mode is disabled in the PocketSSH build\n",
++				sizeof err_buf);
++			goto cleanup;
++
+ 			if (am_daemon) {
+ 				strlcpy(err_buf,
+ 					"Attempt to hack rsync thwarted!\n",

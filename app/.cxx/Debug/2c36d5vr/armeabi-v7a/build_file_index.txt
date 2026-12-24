@@ -1,0 +1,1 @@
+/Users/r1/Documents/ChatGPT/SSH on Android/app/src/main/cpp/CMakeLists.txt

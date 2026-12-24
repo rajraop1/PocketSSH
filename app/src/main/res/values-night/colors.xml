@@ -1,0 +1,17 @@
+<resources>
+    <color name="app_background">#14191C</color>
+    <color name="surface">#1D2428</color>
+    <color name="surface_soft">#192521</color>
+    <color name="text_primary">#EDF5F1</color>
+    <color name="text_secondary">#A9B8B2</color>
+    <color name="line">#34413C</color>
+    <color name="primary">#5DD9A4</color>
+    <color name="primary_soft">#183A2C</color>
+    <color name="success">#5DD9A4</color>
+    <color name="success_soft">#183A2C</color>
+    <color name="receive">#86B7FF</color>
+    <color name="receive_soft">#182C49</color>
+    <color name="send">#FFAD8C</color>
+    <color name="danger">#FFB4AB</color>
+    <color name="danger_soft">#4D211F</color>
+</resources>

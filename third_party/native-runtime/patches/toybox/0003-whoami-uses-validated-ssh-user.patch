@@ -1,0 +1,37 @@
+From: PocketSSH reproducible build
+Subject: [PATCH] Make whoami report the app-managed SSH account
+
+Android application processes have one Linux uid regardless of which
+PocketSSH account authenticated. Use the session's USER value after applying
+the same unbounded lowercase account-name validation as PocketSSH.
+
+--- a/toys/posix/id.c
++++ b/toys/posix/id.c
+@@ -9,7 +9,7 @@
+ USE_ID(NEWTOY(id, ">1"SKIP_TOYBOX_LSM_NONE("Z")"nGgru[!"SKIP_TOYBOX_LSM_NONE("Z")"Ggu]", TOYFLAG_USR|TOYFLAG_BIN|TOYFLAG_MOREHELP(!CFG_TOYBOX_LSM_NONE)))
+ USE_GROUPS(NEWTOY(groups, NULL, TOYFLAG_USR|TOYFLAG_BIN))
+ USE_LOGNAME(NEWTOY(logname, ">0", TOYFLAG_USR|TOYFLAG_BIN))
+-USE_WHOAMI(OLDTOY(whoami, logname, TOYFLAG_USR|TOYFLAG_BIN))
++USE_WHOAMI(NEWTOY(whoami, ">0", TOYFLAG_USR|TOYFLAG_BIN))
+ 
+ config ID
+   bool "id"
+@@ -174,3 +174,18 @@ void logname_main(void)
+   toys.optflags = FLAG_u|FLAG_n;
+   id_main();
+ }
++
++void whoami_main(void)
++{
++  char *name = getenv("USER"), *p;
++
++  // PocketSSH account names are unbounded but must match [a-z][a-z0-9_-]*.
++  // Validate again here so a corrupted environment cannot emit control bytes.
++  if (!name || *name < 'a' || *name > 'z') error_exit("invalid USER");
++  for (p = name+1; *p; p++) {
++    if ((*p < 'a' || *p > 'z') && (*p < '0' || *p > '9') && *p != '_'
++      && *p != '-') error_exit("invalid USER");
++  }
++
++  xputs(name);
++}

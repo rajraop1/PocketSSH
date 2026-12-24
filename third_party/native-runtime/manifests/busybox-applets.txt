@@ -1,0 +1,12 @@
+ash
+awk
+bunzip2
+bzip2
+expr
+less
+more
+sh
+stty
+unzip
+vi
+vim

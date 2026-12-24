@@ -1,0 +1,22 @@
+From: PocketSSH Runtime Maintainers
+Subject: [PATCH] Make loader-info generation portable to macOS awk
+
+The upstream script uses GNU awk's \\y word boundary and strtonum().  Neither
+is provided by the awk shipped with macOS.  readelf emits the symbol name in
+column 8, and macOS awk accepts hexadecimal numeric strings, so use those
+portable inputs directly.  This prevents silently generating a zero offset
+for the ARM PTRACE_POKEDATA workaround.
+
+--- a/src/loader/loader-info.awk
++++ b/src/loader/loader-info.awk
+@@ -1,6 +1,6 @@
+ # Note: This file is included only for targets which have pokedata workaround
+-/\ypokedata_workaround\y/{pokedata_workaround=strtonum("0x" $2)}
+-/\y_start\y/{start=strtonum("0x" $2)}
++$8 == "pokedata_workaround" {pokedata_workaround=("0x" $2) + 0}
++$8 == "_start" {start=("0x" $2) + 0}
+ END {
+ 	print "#include <unistd.h>"
+ 	print "const ssize_t offset_to_pokedata_workaround=" (pokedata_workaround-start) ";"
+-- 
+2.50.1

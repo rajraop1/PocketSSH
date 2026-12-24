@@ -1,0 +1,21 @@
+From: PocketSSH reproducible build
+Subject: [PATCH] Put sed expressions before the input file
+
+BSD sed treats an input file named before later -e options as the program.
+Keep the invocation portable across the macOS build host and GNU/Linux.
+
+--- a/scripts/make.sh
++++ b/scripts/make.sh
+@@ -127,10 +127,10 @@ UNSTRIPPED="$UNSTRIPPED/${OUTNAME/*\//}"
+ } > "$GENDIR"/newtoys.h || exit 1
+ 
+ # Rebuild config.h from .config
+-$SED -En $KCONFIG_CONFIG > "$GENDIR"/config.h \
++$SED -En > "$GENDIR"/config.h \
+   -e 's/^# CONFIG_(.*) is not set.*/#define CFG_\1 0\n#define USE_\1(...)\n#define SKIP_\1(...) __VA_ARGS__/p;t' \
+   -e 's/^CONFIG_(.*)=y.*/#define CFG_\1 1\n#define USE_\1(...) __VA_ARGS__\n#define SKIP_\1(...)/p;t'\
+-  -e 's/^CONFIG_(.*)=/#define CFG_\1 /p' || exit 1
++  -e 's/^CONFIG_(.*)=/#define CFG_\1 /p' $KCONFIG_CONFIG || exit 1
+ 
+ # Process config.h and newtoys.h to generate FLAG_x macros. Note we must
+ # always #define the relevant macro, even when it's disabled, because we

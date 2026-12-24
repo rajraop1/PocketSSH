@@ -1,0 +1,19 @@
+From: Pocket SSH reproducible native runtime build
+Subject: [PATCH] sysvipc: avoid duplicate IPC_STAT case on musl ARM
+
+musl's 32-bit ARM IPC_STAT constant already contains Linux's IPC_64 bit.
+The two upstream spellings therefore have the same value and Clang rejects
+the duplicate switch case.  Keep both spellings only when they differ.
+
+--- a/src/extension/sysvipc/sysvipc_msg.c
++++ b/src/extension/sysvipc/sysvipc_msg.c
+@@ -302,7 +302,9 @@ int sysvipc_msg_msgctl(Tracee *tracee, struct SysVIpcConfig *config)
+ 		return 0;
+ 	}
+ 	case IPC_STAT:
++#if IPC_STAT != (IPC_STAT | SYSVIPC_IPC_64)
+ 	case IPC_STAT | SYSVIPC_IPC_64:
++#endif
+ 	{
+ 		int status = write_data(tracee, buf, &queue->stats, sizeof(struct msqid_ds));
+ 		if (status < 0) return status;

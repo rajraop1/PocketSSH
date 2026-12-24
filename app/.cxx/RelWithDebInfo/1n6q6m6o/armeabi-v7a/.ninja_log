@@ -1,0 +1,6 @@
+# ninja log v5
+0	2412	1790035480920102752	CMakeFiles/pocketssh_pty.dir/pty_bridge.cpp.o	2ef4e42a694d421b
+2417	2514	1790035481028986179	/Users/r1/Documents/ChatGPT/SSH on Android/app/build/intermediates/cxx/RelWithDebInfo/1n6q6m6o/obj/armeabi-v7a/libpocketssh_pty.so	f6b800656779d519
+0	11	0	clean	29725723a93df66a
+11	2319	1790036899449853724	CMakeFiles/pocketssh_pty.dir/pty_bridge.cpp.o	2ef4e42a694d421b
+2319	2403	1790036899541772485	/Users/r1/Documents/ChatGPT/SSH on Android/app/build/intermediates/cxx/RelWithDebInfo/1n6q6m6o/obj/armeabi-v7a/libpocketssh_pty.so	f6b800656779d519

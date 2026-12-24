@@ -1,0 +1,18 @@
+From: PocketSSH reproducible build
+Subject: [PATCH] Keep help text uncompressed
+
+PocketSSH keeps help text uncompressed so the static build does not need a
+runtime inflater and does not depend on host-specific od formatting during
+cross compilation.
+
+--- a/Config.in
++++ b/Config.in
+@@ -106,7 +106,7 @@ config TOYBOX_HELP_DASHDASH
+ 
+ config TOYBOX_ZHELP
+ 	bool "compress help text"
+-	default y
++	default n
+ 	depends on TOYBOX_HELP
+ 	help
+ 	  Compress help with gzip -9, deflating when displayed. This makes the

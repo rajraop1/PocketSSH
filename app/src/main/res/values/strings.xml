@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Pocket SSH</string>
+    <string name="notification_channel_name">SSH server</string>
+    <string name="notification_channel_description">Shows when the SSH and SFTP server is active</string>
+    <string name="notification_running">SSH server running</string>
+    <string name="prerequisite_state">%1$s  %2$s</string>
+</resources>

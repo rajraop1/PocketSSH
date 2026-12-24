@@ -1,0 +1,181 @@
+import com.android.build.api.artifact.SingleArtifact
+import com.android.build.api.variant.BuiltArtifactsLoader
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.Internal
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
+import org.gradle.api.tasks.TaskAction
+
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+
+plugins {
+    id "com.android.application"
+}
+
+abstract class CopyVersionedApks extends DefaultTask {
+    @InputDirectory
+    @PathSensitive(PathSensitivity.RELATIVE)
+    abstract DirectoryProperty getInputDirectory()
+
+    @OutputDirectory
+    abstract DirectoryProperty getOutputDirectory()
+
+    @Internal
+    abstract Property<BuiltArtifactsLoader> getBuiltArtifactsLoader()
+
+    @Input
+    abstract Property<String> getApplicationName()
+
+    @TaskAction
+    void copyApks() {
+        def toSafeFilePart = { Object value ->
+            String.valueOf(value).replaceAll("[^A-Za-z0-9._-]", "_")
+        }
+        def output = outputDirectory.get().asFile
+        project.delete(output)
+        if (!output.mkdirs() && !output.isDirectory()) {
+            throw new GradleException("Could not create versioned APK directory: ${output}")
+        }
+
+        def builtArtifacts = builtArtifactsLoader.get().load(inputDirectory.get())
+        if (builtArtifacts == null || builtArtifacts.elements.isEmpty()) {
+            throw new GradleException("Could not load APK outputs for this variant")
+        }
+
+        def usedNames = new HashSet<String>()
+        builtArtifacts.elements.eachWithIndex { artifact, index ->
+            if (artifact.versionName == null || artifact.versionName.trim().isEmpty()) {
+                throw new GradleException("APK output is missing its internal version name")
+            }
+            def versionTag = toSafeFilePart.call(artifact.versionName)
+            def variantTag = toSafeFilePart.call(builtArtifacts.variantName)
+            def filterTag = artifact.filters.collect { filter ->
+                toSafeFilePart.call(filter.filterType.name().toLowerCase(Locale.ROOT)
+                        + "-" + filter.identifier)
+            }.join("-")
+            def stem = "${toSafeFilePart.call(applicationName.get())}-v${versionTag}-${variantTag}"
+            if (!filterTag.isEmpty()) {
+                stem += "-${filterTag}"
+            }
+            def fileName = "${stem}.apk"
+            if (!usedNames.add(fileName)) {
+                fileName = "${stem}-${index + 1}.apk"
+                usedNames.add(fileName)
+            }
+
+            def source = new File(artifact.outputFile)
+            if (!source.isFile()) {
+                throw new GradleException("Expected APK output is missing: ${source}")
+            }
+            Files.copy(
+                    source.toPath(),
+                    new File(output, fileName).toPath(),
+                    StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+
+}
+
+def pocketSshVersionCode = 11
+def pocketSshVersionName = "0.2.9"
+
+android {
+    namespace = "com.pocketssh.app"
+    compileSdk = 36
+    ndkVersion = "28.2.13676358"
+
+    defaultConfig {
+        applicationId = "com.pocketssh.app"
+        minSdk = 26
+        targetSdk = 36
+        versionCode = pocketSshVersionCode
+        versionName = pocketSshVersionName
+        testInstrumentationRunner =
+                "com.pocketssh.app.nativeprocess.NativePtyInstrumentation"
+
+        ndk {
+            abiFilters "arm64-v8a", "armeabi-v7a"
+        }
+
+        externalNativeBuild {
+            cmake {
+                cppFlags "-std=c++17"
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled = true
+            shrinkResources = true
+            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        buildConfig = true
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+        }
+    }
+
+    sourceSets {
+        main {
+            jniLibs.srcDir file("../third_party/native-runtime/prebuilt")
+        }
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+            keepDebugSymbols += ["**/libpocketssh_*.so"]
+        }
+        resources {
+            excludes += [
+                    "META-INF/DEPENDENCIES",
+                    "META-INF/LICENSE*",
+                    "META-INF/NOTICE*"
+            ]
+        }
+    }
+}
+
+// AGP 9 removed applicationVariants. Listen to its public APK artifact instead and create
+// a versioned distribution copy whose version comes from the packaged APK metadata.
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        def taskName = "copyVersioned${variant.name.capitalize()}Apks"
+        def copyTask = tasks.register(taskName, CopyVersionedApks) {
+            outputDirectory.set(layout.buildDirectory.dir(
+                    "outputs/versioned-apk/${variant.name}"))
+            builtArtifactsLoader.set(variant.artifacts.builtArtifactsLoader)
+            applicationName.set(rootProject.name)
+        }
+        variant.artifacts.use(copyTask)
+                .wiredWith { task -> task.inputDirectory }
+                .toListenTo(SingleArtifact.APK.INSTANCE)
+    }
+}
+
+dependencies {
+    implementation "org.apache.sshd:sshd-core:2.19.0"
+    implementation "org.apache.sshd:sshd-sftp:2.19.0"
+    implementation "com.bloxbean.cardano:net-i2p-crypto-eddsa:0.3.1"
+    implementation "com.google.android.gms:play-services-code-scanner:16.1.0"
+    implementation "org.slf4j:slf4j-nop:1.7.36"
+    testImplementation "junit:junit:4.13.2"
+}

@@ -1,0 +1,7 @@
+[
+{
+  "directory": "/Users/r1/Documents/ChatGPT/SSH on Android/app/.cxx/Debug/2c36d5vr/arm64-v8a",
+  "command": "/Users/r1/Library/Android/sdk/ndk/28.2.13676358/toolchains/llvm/prebuilt/darwin-x86_64/bin/clang++ --target=aarch64-none-linux-android26 --sysroot=/Users/r1/Library/Android/sdk/ndk/28.2.13676358/toolchains/llvm/prebuilt/darwin-x86_64/sysroot -Dpocketssh_pty_EXPORTS -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D_FORTIFY_SOURCE=2 -Wformat -Werror=format-security  -std=c++17 -fno-limit-debug-info  -fPIC -fvisibility=hidden -fvisibility-inlines-hidden -Wall -Wextra -Wpedantic -fvisibility=hidden -o CMakeFiles/pocketssh_pty.dir/pty_bridge.cpp.o -c \"/Users/r1/Documents/ChatGPT/SSH on Android/app/src/main/cpp/pty_bridge.cpp\"",
+  "file": "/Users/r1/Documents/ChatGPT/SSH on Android/app/src/main/cpp/pty_bridge.cpp"
+}
+]

@@ -1,0 +1,10 @@
+# Verified answers for rsync 3.5.2 when cross-compiling against Zig's musl libc.
+rsync_cv_HAVE_BROKEN_LARGEFILE=no
+rsync_cv_MAKEDEV_TAKES_3_ARGS=no
+rsync_cv_chown_modifies_symlink=no
+rsync_cv_can_hardlink_symlink=no
+rsync_cv_can_hardlink_special=no
+rsync_cv_HAVE_SOCKETPAIR=yes
+rsync_cv_HAVE_BROKEN_READDIR=no
+rsync_cv_HAVE_C99_VSNPRINTF=yes
+rsync_cv_HAVE_SECURE_MKSTEMP=yes
